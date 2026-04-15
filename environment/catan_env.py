@@ -65,6 +65,8 @@ class CatanEnv(gym.Env):
         # Track game state for phase-aware rewards
         self._turn_count = 0
         self._bank_trades_this_game = 0
+        self._port_trades_this_game = 0
+        self._bank_4to1_trades_this_game = 0
         self._last_city_count = 0
         self._resources_spent_on_trades = 0
         self._actions_this_turn = 0
@@ -121,6 +123,8 @@ class CatanEnv(gym.Env):
         # Reset game state tracking
         self._turn_count = 0
         self._bank_trades_this_game = 0
+        self._port_trades_this_game = 0
+        self._bank_4to1_trades_this_game = 0
         self._last_city_count = 0
         self._resources_spent_on_trades = 0
         self._actions_this_turn = 0
@@ -528,14 +532,37 @@ class CatanEnv(gym.Env):
             resource_map = [ResourceType.WOOD, ResourceType.BRICK, ResourceType.WHEAT, ResourceType.SHEEP, ResourceType.ORE]
             give_res = resource_map[trade_give_idx]
             get_res = resource_map[trade_get_idx]
+            # Get actual trade ratio (2:1 with specific port, 3:1 generic, 4:1 no port)
+            actual_ratio = self.game_env.game.game_board.get_best_trade_ratio(player, give_res)
+            # Snapshot build affordability BEFORE trade
+            pre_can_build = (
+                player.can_afford(Settlement.get_cost()) or
+                player.can_afford(City.get_cost()) or
+                player.can_afford(Road.get_cost()) or
+                player.can_afford(DevelopmentCardDeck.get_cost())
+            )
             success, message = self.game_env.game.execute_bank_trade(player, give_res, get_res)
             step_info['success'] = success
             step_info['message'] = message
             step_info['bank_trade'] = True
+            step_info['trade_ratio'] = actual_ratio
             # Track bank trades for efficiency penalty
             if success:
                 self._bank_trades_this_game += 1
-                self._resources_spent_on_trades += 4  # 4:1 trade ratio
+                self._resources_spent_on_trades += actual_ratio
+                if actual_ratio < 4:
+                    self._port_trades_this_game += 1
+                else:
+                    self._bank_4to1_trades_this_game += 1
+                # Detect if trade enabled a new build opportunity
+                post_can_build = (
+                    player.can_afford(Settlement.get_cost()) or
+                    player.can_afford(City.get_cost()) or
+                    player.can_afford(Road.get_cost()) or
+                    player.can_afford(DevelopmentCardDeck.get_cost())
+                )
+                if post_can_build and not pre_can_build:
+                    step_info['trade_led_to_build_opportunity'] = True
             new_obs, done, _ = self.game_env.step(self.player_id, 'wait', {})
         elif action_name == 'play_knight':
             import random
@@ -929,9 +956,9 @@ class CatanEnv(gym.Env):
         if self.num_players == 2:
             for port in player_ports:
                 if port.port_type == PortType.GENERIC:
-                    potential += 3.0   # 3:1 generic: 25% cheaper trades
+                    potential += 5.0   # 3:1 generic: only efficient trade option in 1v1
                 else:
-                    potential += 5.0   # 2:1 specialized: huge efficiency boost
+                    potential += 8.0   # 2:1 specialized: massive efficiency in 1v1
                     # Extra bonus if port matches a resource we produce heavily (city tiles)
                     port_resource = port.port_type.value.split('_')[0]  # e.g. "ore" from "ore_2:1"
                     for c in player.cities:
@@ -1019,11 +1046,12 @@ class CatanEnv(gym.Env):
                         potential -= penalty
 
         # ========== EXCESSIVE TRADING PENALTY (PBRS) ==========
-        # Penalize states where agent has wasted resources on trades
-        # This shapes long-term behavior to avoid trading addiction
-        if self._bank_trades_this_game > 3:
-            trade_waste_penalty = 0.5 * (self._bank_trades_this_game - 3)
-            potential -= trade_waste_penalty
+        # 4:1 trades waste resources badly — penalize early and hard.
+        # Port trades (2:1, 3:1) are efficient — allow more before penalizing.
+        if self._bank_4to1_trades_this_game > 2:
+            potential -= 0.8 * (self._bank_4to1_trades_this_game - 2)
+        if self._port_trades_this_game > 5:
+            potential -= 0.3 * (self._port_trades_this_game - 5)
 
         return potential
 

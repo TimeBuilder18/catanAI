@@ -711,8 +711,9 @@ class CatantronApp:
     def _load_neural_ai(self):
         """Load neural network model for VS_AI mode."""
         import os
-        # Preferred model order: best curriculum model first, then fall back to any .pt
+        # Preferred model order: newest/best first, then fall back to any .pt
         preferred = [
+            "models/final_v10_game50000.pt",
             "models/curriculum_v3_stable_final.pt",
             "models/v3_selfplay_game61024.pt",
         ]

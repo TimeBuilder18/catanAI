@@ -35,7 +35,10 @@ class NetworkWrapper:
         Args:
             model_path: Path to saved model (optional)
             device: 'cuda', 'cpu', or None for auto
-            hidden_dim: Backbone hidden dimension (256=original, 512=larger)
+            hidden_dim: Only used when model_path is None (fresh network). When
+                        loading from a checkpoint the saved architecture is always
+                        used — the checkpoint's hidden_dim overrides this argument
+                        so the backbone and heads are never randomly re-initialised.
         """
         if model_path:
             ckpt = torch.load(model_path, map_location='cpu', weights_only=True)
@@ -50,27 +53,22 @@ class NetworkWrapper:
                 else:
                     saved_dim = 256
 
-            self.policy = CatanPolicy(device=device, hidden_dim=hidden_dim)
+            # Always build the policy with the checkpoint's own hidden_dim so
+            # the backbone and output heads are never randomly re-initialised.
+            self.policy = CatanPolicy(device=device, hidden_dim=saved_dim)
 
-            # Check if checkpoint has matching layer shapes (obs format + hidden_dim).
-            # Two things can cause a mismatch: (1) we changed hidden_dim (256->512),
-            # or (2) we changed the observation format (427->575 features) which
-            # changes the input layer shapes. Either way we need partial weight transfer.
-            needs_transfer = (saved_dim != hidden_dim)
-            if not needs_transfer:
-                # Same hidden_dim — but still check layer-by-layer in case the
-                # obs format changed (different input dims for encoders)
-                old_sd = ckpt['model_state_dict']
-                new_sd = self.policy.state_dict()
-                for name in old_sd:
-                    if name in new_sd and old_sd[name].shape != new_sd[name].shape:
-                        needs_transfer = True
-                        break
+            # Check layer-by-layer for obs-format mismatches (e.g. 427→575
+            # features changes the input layer shapes even when hidden_dim matches).
+            old_sd = ckpt['model_state_dict']
+            new_sd = self.policy.state_dict()
+            needs_transfer = any(
+                name in new_sd and old_sd[name].shape != new_sd[name].shape
+                for name in old_sd
+            )
 
             if needs_transfer:
-                reason = f"hidden_dim={saved_dim}→{hidden_dim}" if saved_dim != hidden_dim else "obs format mismatch"
-                print(f"  Transferring weights ({reason})")
-                self._transfer_weights(ckpt['model_state_dict'], saved_dim, hidden_dim)
+                print(f"  Transferring weights (obs format mismatch)")
+                self._transfer_weights(old_sd, saved_dim, saved_dim)
                 print(f"✅ Transferred compatible weights from {model_path}")
             else:
                 self.policy.load(model_path)

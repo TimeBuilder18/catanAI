@@ -733,7 +733,7 @@ class CatantronApp:
                 device = 'cpu'
 
             self.neural_device = device
-            self.neural_network = NetworkWrapper(model_path=model_path, device=device, hidden_dim=512)
+            self.neural_network = NetworkWrapper(model_path=model_path, device=device)
 
             # Create CatanEnv per player so each gets correct perspective
             self.neural_envs = {}

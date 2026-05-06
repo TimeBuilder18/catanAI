@@ -481,6 +481,8 @@ def play_neural_turn(game, player_id, network, device, catan_env, log=None):
         elif action_name == 'end_turn':
             if game.can_end_turn():
                 game.end_turn()
+            catan_env._turn_count += 1
+            catan_env._actions_this_turn = 0
             return True
 
         elif action_name == 'trade_with_bank':
@@ -709,9 +711,17 @@ class CatantronApp:
     def _load_neural_ai(self):
         """Load neural network model for VS_AI mode."""
         import os
-        model_path = "models/v3_selfplay_game61024.pt"
-        if not os.path.exists(model_path):
-            # Try to find any .pt model in models/
+        # Preferred model order: best curriculum model first, then fall back to any .pt
+        preferred = [
+            "models/curriculum_v3_stable_final.pt",
+            "models/v3_selfplay_game61024.pt",
+        ]
+        model_path = None
+        for p in preferred:
+            if os.path.exists(p):
+                model_path = p
+                break
+        if model_path is None:
             candidates = sorted(
                 [f for f in os.listdir("models") if f.endswith(".pt")],
                 key=lambda f: os.path.getmtime(os.path.join("models", f)),
@@ -719,7 +729,7 @@ class CatantronApp:
             )
             if candidates:
                 model_path = os.path.join("models", candidates[0])
-                self.add_message(f"Model not found, using {candidates[0]}", (255, 200, 100))
+                self.add_message(f"Using {candidates[0]}", (255, 200, 100))
             else:
                 self.add_message("No model found — AI will play randomly", (255, 100, 100))
                 return
